@@ -69,6 +69,7 @@ public class SwingUI extends JFrame {
 
     private Timer autoTimer;
     private boolean autoPlaying = false;
+    private volatile boolean aiComputing = false;
 
     public SwingUI() {
         this.state = new GameState();
@@ -393,6 +394,8 @@ public class SwingUI extends JFrame {
                 checkGameOver();
                 return;
             }
+            if (aiComputing) return;
+            aiComputing = true;
             new SwingWorker<Direction, Void>() {
                 @Override
                 protected Direction doInBackground() {
@@ -405,7 +408,10 @@ public class SwingUI extends JFrame {
                         if (state.isGameOver()) {
                             stopAutoPlay();
                         }
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored) {
+                    } finally {
+                        aiComputing = false;
+                    }
                 }
             }.execute();
         });
