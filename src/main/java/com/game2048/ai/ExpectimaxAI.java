@@ -4,6 +4,7 @@ import com.game2048.core.Board;
 import com.game2048.core.Direction;
 
 import java.util.*;
+import java.util.concurrent.*;
 
 /**
  * Expectimax AI using bitboard representation and precomputed lookup tables.
@@ -11,11 +12,12 @@ import java.util.*;
  * Player nodes (MAX): try all 4 directions, pick the max heuristic score.
  * Chance nodes (EXP): place 2 (90%) or 4 (10%) on each empty cell, weighted average.
  *
- * Optimizations per the 2048 algorithm literature:
- * - Bitboard moves via 65536-entry lookup table (no loops, no conditionals)
- * - Dynamic search depth: deeper when fewer empty cells
- * - Transposition table to avoid re-evaluating states
+ * Optimizations:
+ * - Bitboard moves via 65536-entry lookup table
+ * - Score-based search depth (deeper as score increases)
+ * - Per-thread transposition table to avoid re-evaluating states
  * - Chance node sampling when too many empty cells
+ * - Root-level parallelism: 4 directions evaluated in parallel
  */
 public class ExpectimaxAI implements AIStrategy {
 
@@ -24,76 +26,85 @@ public class ExpectimaxAI implements AIStrategy {
     private static final double PROB_4 = 0.1;
     private static final int MAX_CHANCE_SAMPLES = 8;
 
-    private final int baseDepth;
-    private final Map<Long, Double> transpositionTable = new HashMap<>();
-
-    public ExpectimaxAI(int baseDepth) {
-        this.baseDepth = baseDepth;
-    }
+    private final ExecutorService executor;
 
     public ExpectimaxAI() {
-        this(4);
+        this.executor = Executors.newFixedThreadPool(
+            Runtime.getRuntime().availableProcessors(),
+            r -> {
+                Thread t = new Thread(r, "expectimax");
+                t.setDaemon(true);
+                return t;
+            });
     }
 
     @Override
-    public Direction getBestMove(Board board) {
+    public Direction getBestMove(Board board, int currentScore) {
         long bb = Bitboard.fromBoard(board);
-        transpositionTable.clear();
+        final int depth = scoreToDepth(currentScore);
+
+        Direction[] dirs = DIRECTIONS.clone();
+        @SuppressWarnings("unchecked")
+        CompletableFuture<Result>[] futures = new CompletableFuture[dirs.length];
+
+        for (int i = 0; i < dirs.length; i++) {
+            final Direction dir = dirs[i];
+            futures[i] = CompletableFuture.supplyAsync(() -> {
+                long moved = Bitboard.move(bb, dir);
+                if (moved == bb) return new Result(dir, Double.NEGATIVE_INFINITY);
+
+                int gained = Bitboard.lastMoveScore();
+                Map<Long, Double> tt = new HashMap<>();
+
+                double eval = gained + expectimax(moved, depth, false, tt);
+                return new Result(dir, eval);
+            }, executor);
+        }
 
         Direction bestDir = Direction.LEFT;
         double bestScore = Double.NEGATIVE_INFINITY;
-
-        for (Direction dir : DIRECTIONS) {
-            long moved = Bitboard.move(bb, dir);
-            if (moved == bb) continue;
-
-            int score = Bitboard.lastMoveScore();
-            int empty = Bitboard.countEmpty(moved);
-            int depth = computeDepth(empty);
-
-            double eval = score + expectimax(moved, depth, false);
-            if (eval > bestScore) {
-                bestScore = eval;
-                bestDir = dir;
+        for (int i = 0; i < futures.length; i++) {
+            try {
+                Result r = futures[i].get();
+                if (r.score > bestScore) {
+                    bestScore = r.score;
+                    bestDir = r.dir;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return bestDir;
+            } catch (ExecutionException ignored) {
             }
         }
 
         return bestDir;
     }
 
-    /**
-     * Dynamic depth: search deeper when the board is crowded (fewer empty cells
-     * means smaller branching factor at chance nodes).
-     */
-    private int computeDepth(int emptyCount) {
-        if (emptyCount <= 2) return baseDepth + 2;
-        if (emptyCount <= 5) return baseDepth + 1;
-        return baseDepth;
+    private static int scoreToDepth(int score) {
+        if (score >= 50000) return 6;
+        if (score >= 30000) return 5;
+        if (score >= 20000) return 4;
+        return 3;
     }
 
-    private double expectimax(long bb, int depth, boolean isPlayer) {
-        // Terminal conditions
+    private double expectimax(long bb, int depth, boolean isPlayer,
+                              Map<Long, Double> tt) {
         if (depth == 0 || !Bitboard.canMove(bb)) {
             return Heuristic.evaluate(bb);
         }
 
-        // Transposition table lookup
         long key = bb ^ ((long) depth << 56) ^ (isPlayer ? 0x8000000000000000L : 0);
-        Double cached = transpositionTable.get(key);
+        Double cached = tt.get(key);
         if (cached != null) return cached;
 
-        double result;
-        if (isPlayer) {
-            result = playerNode(bb, depth);
-        } else {
-            result = chanceNode(bb, depth);
-        }
+        double result = isPlayer ? playerNode(bb, depth, tt)
+                                 : chanceNode(bb, depth, tt);
 
-        transpositionTable.put(key, result);
+        tt.put(key, result);
         return result;
     }
 
-    private double playerNode(long bb, int depth) {
+    private double playerNode(long bb, int depth, Map<Long, Double> tt) {
         double best = Double.NEGATIVE_INFINITY;
         boolean anyMove = false;
 
@@ -102,22 +113,21 @@ public class ExpectimaxAI implements AIStrategy {
             if (moved == bb) continue;
 
             anyMove = true;
-            int score = Bitboard.lastMoveScore();
-            double eval = score + expectimax(moved, depth - 1, false);
+            int gained = Bitboard.lastMoveScore();
+            double eval = gained + expectimax(moved, depth - 1, false, tt);
             best = Math.max(best, eval);
         }
 
         return anyMove ? best : Heuristic.evaluate(bb);
     }
 
-    private double chanceNode(long bb, int depth) {
+    private double chanceNode(long bb, int depth, Map<Long, Double> tt) {
         List<Integer> emptyCells = Bitboard.getEmptyCells(bb);
         int n = emptyCells.size();
         if (n == 0) return Heuristic.evaluate(bb);
 
         int sampleCount = Math.min(n, MAX_CHANCE_SAMPLES);
 
-        // Randomly shuffle for unbiased sampling
         if (n > MAX_CHANCE_SAMPLES) {
             Collections.shuffle(emptyCells);
         }
@@ -126,15 +136,19 @@ public class ExpectimaxAI implements AIStrategy {
         for (int i = 0; i < sampleCount; i++) {
             int cellIdx = emptyCells.get(i);
 
-            // Place a 2 (log=1) — 90% probability
             long bb2 = Bitboard.placeTile(bb, cellIdx, 1);
-            totalScore += PROB_2 / n * expectimax(bb2, depth, true);
+            totalScore += PROB_2 / n * expectimax(bb2, depth, true, tt);
 
-            // Place a 4 (log=2) — 10% probability
             long bb4 = Bitboard.placeTile(bb, cellIdx, 2);
-            totalScore += PROB_4 / n * expectimax(bb4, depth, true);
+            totalScore += PROB_4 / n * expectimax(bb4, depth, true, tt);
         }
 
         return totalScore;
+    }
+
+    private static class Result {
+        final Direction dir;
+        final double score;
+        Result(Direction d, double s) { dir = d; score = s; }
     }
 }

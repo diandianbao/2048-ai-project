@@ -57,7 +57,6 @@ public class SwingUI extends JFrame {
     private final JLabel movesLabel = new JLabel("0", SwingConstants.CENTER);
     private final JLabel maxLabel = new JLabel("2", SwingConstants.CENTER);
     private final JButton autoPlayBtn = new JButton("自动播放");
-    private JSpinner depthSpinner;
     private JSpinner delaySpinner;
 
     private JPanel controlWrapper;
@@ -70,10 +69,11 @@ public class SwingUI extends JFrame {
     private Timer autoTimer;
     private boolean autoPlaying = false;
     private volatile boolean aiComputing = false;
+    private boolean gameOverShown = false;
 
     public SwingUI() {
         this.state = new GameState();
-        this.ai = new ExpectimaxAI(4);
+        this.ai = new ExpectimaxAI();
 
         setTitle("2048 AI");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -190,15 +190,11 @@ public class SwingUI extends JFrame {
         autoPlayBtn.addActionListener(e -> toggleAutoPlay());
         playBtn.addActionListener(e -> startReplay());
 
-        depthSpinner = new JSpinner(new SpinnerNumberModel(4, 1, 6, 1));
         delaySpinner = new JSpinner(new SpinnerNumberModel(80, 10, 1000, 10));
-
-        JLabel depthLabel = new JLabel("深度:");
-        depthLabel.setForeground(Color.WHITE);
-        depthLabel.setFont(new Font("SansSerif", Font.PLAIN, 13));
-        depthSpinner.setPreferredSize(new Dimension(55, 28));
-        depthSpinner.addChangeListener(e -> {
-            ai = new ExpectimaxAI((int) depthSpinner.getValue());
+        delaySpinner.addChangeListener(e -> {
+            if (autoTimer != null) {
+                autoTimer.setDelay((int) delaySpinner.getValue());
+            }
         });
 
         JLabel delayLabel = new JLabel("延迟(ms):");
@@ -210,8 +206,6 @@ public class SwingUI extends JFrame {
         panel.add(aiMoveBtn);
         panel.add(autoPlayBtn);
         panel.add(playBtn);
-        panel.add(depthLabel);
-        panel.add(depthSpinner);
         panel.add(delayLabel);
         panel.add(delaySpinner);
 
@@ -235,6 +229,11 @@ public class SwingUI extends JFrame {
         stopBtn.addActionListener(e -> stopReplay());
 
         replayDelaySpinner = new JSpinner(new SpinnerNumberModel(300, 50, 2000, 50));
+        replayDelaySpinner.addChangeListener(e -> {
+            if (autoTimer != null) {
+                autoTimer.setDelay((int) replayDelaySpinner.getValue());
+            }
+        });
 
         JLabel intervalLabel = new JLabel("播放间隔(ms):");
         intervalLabel.setForeground(Color.WHITE);
@@ -340,7 +339,7 @@ public class SwingUI extends JFrame {
         new SwingWorker<Direction, Void>() {
             @Override
             protected Direction doInBackground() {
-                return ai.getBestMove(state.getBoard());
+                return ai.getBestMove(state.getBoard(), state.getScore());
             }
 
             @Override
@@ -356,15 +355,16 @@ public class SwingUI extends JFrame {
         stopAutoPlay();
         closeLogger();
         state = new GameState();
-        ai = new ExpectimaxAI((int) depthSpinner.getValue());
+        ai = new ExpectimaxAI();
         startNewLogger();
+        gameOverShown = false;
         refreshBoard();
     }
 
     private void checkGameOver() {
-        if (state.isGameOver()) {
+        if (!gameOverShown && state.isGameOver()) {
+            gameOverShown = true;
             closeLogger();
-            String logInfo = logger != null ? "" : "";
             String msg = String.format("游戏结束!\n\n最终分数: %d\n步数: %d\n最大方块: %d",
                 state.getScore(), state.getMoveCount(), state.getBoard().getMaxTile());
             JOptionPane.showMessageDialog(this, msg, "游戏结束", JOptionPane.INFORMATION_MESSAGE);
@@ -383,6 +383,7 @@ public class SwingUI extends JFrame {
             closeLogger();
             state = new GameState();
             startNewLogger();
+            gameOverShown = false;
             refreshBoard();
         }
         autoPlaying = true;
@@ -399,7 +400,7 @@ public class SwingUI extends JFrame {
             new SwingWorker<Direction, Void>() {
                 @Override
                 protected Direction doInBackground() {
-                    return ai.getBestMove(state.getBoard());
+                    return ai.getBestMove(state.getBoard(), state.getScore());
                 }
                 @Override
                 protected void done() {
@@ -416,7 +417,6 @@ public class SwingUI extends JFrame {
             }.execute();
         });
         autoTimer.start();
-        depthSpinner.setEnabled(false);
     }
 
     private void stopAutoPlay() {
@@ -426,7 +426,6 @@ public class SwingUI extends JFrame {
             autoTimer.stop();
             autoTimer = null;
         }
-        depthSpinner.setEnabled(true);
     }
 
     // ── Replay ────────────────────────────────────────────────
@@ -508,8 +507,9 @@ public class SwingUI extends JFrame {
         replay = null;
         closeLogger();
         state = new GameState();
-        ai = new ExpectimaxAI((int) depthSpinner.getValue());
+        ai = new ExpectimaxAI();
         startNewLogger();
+        gameOverShown = false;
         switchToMode(Mode.GAME);
         refreshBoard();
     }
