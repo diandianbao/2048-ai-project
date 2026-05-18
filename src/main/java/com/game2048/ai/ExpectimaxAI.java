@@ -14,7 +14,7 @@ import java.util.concurrent.*;
  *
  * Optimizations:
  * - Bitboard moves via 65536-entry lookup table
- * - Score-based search depth (deeper as score increases)
+ * - Free-tile-based search depth (deeper when fewer empty cells)
  * - Per-thread transposition table to avoid re-evaluating states
  * - Chance node sampling when too many empty cells
  * - Root-level parallelism: 4 directions evaluated in parallel
@@ -41,7 +41,6 @@ public class ExpectimaxAI implements AIStrategy {
     @Override
     public Direction getBestMove(Board board, int currentScore) {
         long bb = Bitboard.fromBoard(board);
-        final int depth = scoreToDepth(currentScore);
 
         Direction[] dirs = DIRECTIONS.clone();
         @SuppressWarnings("unchecked")
@@ -54,6 +53,7 @@ public class ExpectimaxAI implements AIStrategy {
                 if (moved == bb) return new Result(dir, Double.NEGATIVE_INFINITY);
 
                 int gained = Bitboard.lastMoveScore();
+                int depth = getSearchDepth(moved);
                 Map<Long, Double> tt = new HashMap<>();
 
                 double eval = gained + expectimax(moved, depth, false, tt);
@@ -80,11 +80,11 @@ public class ExpectimaxAI implements AIStrategy {
         return bestDir;
     }
 
-    private static int scoreToDepth(int score) {
-        if (score >= 50000) return 6;
-        if (score >= 30000) return 5;
-        if (score >= 20000) return 4;
-        return 3;
+    static int getSearchDepth(long bb) {
+        int empty = Bitboard.countEmpty(bb);
+        if (empty < 4)  return 8;
+        if (empty <= 8) return 6;
+        return 4;
     }
 
     private double expectimax(long bb, int depth, boolean isPlayer,
