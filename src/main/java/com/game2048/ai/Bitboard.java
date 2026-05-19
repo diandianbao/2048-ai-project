@@ -131,34 +131,41 @@ public class Bitboard {
     }
 
     private static long moveUp(long bb) {
-        long result = 0;
-        int totalScore = 0;
-        for (int c = 0; c < Board.SIZE; c++) {
-            int col = extractCol(bb, c);
-            int packed = LookupTables.MOVE_LEFT[col];
-            int newCol = packed & 0xFFFF;
-            int score = packed >>> 16;
-            result = setCol(result, c, newCol);
-            totalScore += score;
-        }
-        LAST_MOVE_SCORE.set(totalScore);
-        return result;
+        long t = transpose(bb);
+        long moved = moveLeft(t);
+        LAST_MOVE_SCORE.set(LAST_MOVE_SCORE.get()); // already set by moveLeft
+        return transpose(moved);
     }
 
     private static long moveDown(long bb) {
-        long result = 0;
-        int totalScore = 0;
-        for (int c = 0; c < Board.SIZE; c++) {
-            int col = extractCol(bb, c);
-            int revCol = reverseRow(col);
-            int packed = LookupTables.MOVE_LEFT[revCol];
-            int newCol = reverseRow(packed & 0xFFFF);
-            int score = packed >>> 16;
-            result = setCol(result, c, newCol);
-            totalScore += score;
-        }
-        LAST_MOVE_SCORE.set(totalScore);
-        return result;
+        long t = transpose(bb);
+        long moved = moveRight(t);
+        LAST_MOVE_SCORE.set(LAST_MOVE_SCORE.get()); // already set by moveRight
+        return transpose(moved);
+    }
+
+    /**
+     * Transpose a 4×4 bitboard of 4-bit nybbles.
+     * Uses 3-level delta-swap: stride 12, 24, 36 bits — no loops.
+     */
+    static long transpose(long x) {
+        long t;
+        // Stride 12 bits (3 nybbles): pairs (1,4), (6,9), (11,14)
+        long m12 = (0xFL << 4) | (0xFL << 24) | (0xFL << 44);
+        t = (x ^ (x >>> 12)) & m12;
+        x ^= t ^ (t << 12);
+
+        // Stride 24 bits (6 nybbles): pairs (2,8), (7,13)
+        long m24 = (0xFL << 8) | (0xFL << 28);
+        t = (x ^ (x >>> 24)) & m24;
+        x ^= t ^ (t << 24);
+
+        // Stride 36 bits (9 nybbles): pair (3,12)
+        long m36 = (0xFL << 12);
+        t = (x ^ (x >>> 36)) & m36;
+        x ^= t ^ (t << 36);
+
+        return x;
     }
 
     // ── Row/Col helpers ───────────────────────────────────────
@@ -170,24 +177,6 @@ public class Bitboard {
         r |= ((row >> 8) & 0xF) << 4;
         r |= ((row >> 12) & 0xF);
         return r;
-    }
-
-    private static int extractCol(long bb, int col) {
-        int colVal = 0;
-        for (int r = 0; r < Board.SIZE; r++) {
-            int tile = getTile(bb, r * Board.SIZE + col);
-            colVal |= tile << (r * 4);
-        }
-        return colVal;
-    }
-
-    private static long setCol(long bb, int col, int colVal) {
-        long result = bb;
-        for (int r = 0; r < Board.SIZE; r++) {
-            int tile = (colVal >>> (r * 4)) & 0xF;
-            result = setTile(result, r * Board.SIZE + col, tile);
-        }
-        return result;
     }
 
     // ── Empty cells ───────────────────────────────────────────

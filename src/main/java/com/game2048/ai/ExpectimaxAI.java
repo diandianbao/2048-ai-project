@@ -9,13 +9,11 @@ import java.util.concurrent.*;
 /**
  * Expectimax AI using bitboard representation and precomputed lookup tables.
  *
- * Player nodes (MAX): try all 4 directions, pick the max heuristic score.
- * Chance nodes (EXP): place 2 (90%) or 4 (10%) on each empty cell, weighted average.
- *
  * Optimizations:
  * - Bitboard moves via 65536-entry lookup table
  * - Free-tile-based search depth (deeper when fewer empty cells)
- * - Per-thread transposition table to avoid re-evaluating states
+ * - Direct-mapped transposition table — strict O(1), no probing
+ * - ThreadLocal arrays — allocate once, reuse forever, zero GC
  * - Chance node sampling when too many empty cells
  * - Root-level parallelism: 4 directions evaluated in parallel
  */
@@ -25,6 +23,16 @@ public class ExpectimaxAI implements AIStrategy {
     private static final double PROB_2 = 0.9;
     private static final double PROB_4 = 0.1;
     private static final int MAX_CHANCE_SAMPLES = 8;
+
+    /** Transposition table size — power of 2. 2^20 = 1,048,576 entries. */
+    private static final int TT_SIZE = 1 << 20;
+    private static final int TT_MASK = TT_SIZE - 1;
+
+    /** Thread-local TT arrays — allocated once per worker thread, reused forever. */
+    private static final ThreadLocal<long[]> TT_KEYS =
+        ThreadLocal.withInitial(() -> new long[TT_SIZE]);
+    private static final ThreadLocal<double[]> TT_VALS =
+        ThreadLocal.withInitial(() -> new double[TT_SIZE]);
 
     private final ExecutorService executor;
 
@@ -54,57 +62,69 @@ public class ExpectimaxAI implements AIStrategy {
 
                 int gained = Bitboard.lastMoveScore();
                 int depth = getSearchDepth(moved);
-                Map<Long, Double> tt = new HashMap<>();
+                long[] keys = TT_KEYS.get();
+                double[] vals = TT_VALS.get();
 
-                double eval = gained + expectimax(moved, depth, false, tt);
+                double eval = gained + expectimax(moved, depth, false, keys, vals);
                 return new Result(dir, eval);
             }, executor);
         }
 
         Direction bestDir = Direction.LEFT;
         double bestScore = Double.NEGATIVE_INFINITY;
-        for (int i = 0; i < futures.length; i++) {
+        for (CompletableFuture<Result> f : futures) {
             try {
-                Result r = futures[i].get();
-                if (r.score > bestScore) {
-                    bestScore = r.score;
-                    bestDir = r.dir;
-                }
+                Result r = f.get();
+                if (r.score > bestScore) { bestScore = r.score; bestDir = r.dir; }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return bestDir;
-            } catch (ExecutionException ignored) {
-            }
+            } catch (ExecutionException ignored) {}
         }
-
         return bestDir;
     }
 
     static int getSearchDepth(long bb) {
         int empty = Bitboard.countEmpty(bb);
-        if (empty < 4)  return 8;
-        if (empty <= 8) return 6;
-        return 4;
+        if (empty < 4)  return 6;
+        if (empty <= 8) return 4;
+        return 3;
     }
 
+    // ── Transposition table — direct-mapped, strict O(1) ──────
+
+    private static double ttGet(long[] keys, double[] vals, long key) {
+        int idx = (int) ((key ^ (key >>> 32)) & TT_MASK);
+        return keys[idx] == key ? vals[idx] : Double.NaN;
+    }
+
+    private static void ttPut(long[] keys, double[] vals, long key, double value) {
+        if (key == 0) key = 1; // reserve 0 as empty sentinel
+        int idx = (int) ((key ^ (key >>> 32)) & TT_MASK);
+        keys[idx] = key;
+        vals[idx] = value;
+    }
+
+    // ── Expectimax core ───────────────────────────────────────
+
     private double expectimax(long bb, int depth, boolean isPlayer,
-                              Map<Long, Double> tt) {
+                              long[] keys, double[] vals) {
         if (depth == 0 || !Bitboard.canMove(bb)) {
             return Heuristic.evaluate(bb);
         }
 
         long key = bb ^ ((long) depth << 56) ^ (isPlayer ? 0x8000000000000000L : 0);
-        Double cached = tt.get(key);
-        if (cached != null) return cached;
+        double cached = ttGet(keys, vals, key);
+        if (!Double.isNaN(cached)) return cached;
 
-        double result = isPlayer ? playerNode(bb, depth, tt)
-                                 : chanceNode(bb, depth, tt);
+        double result = isPlayer ? playerNode(bb, depth, keys, vals)
+                                 : chanceNode(bb, depth, keys, vals);
 
-        tt.put(key, result);
+        ttPut(keys, vals, key, result);
         return result;
     }
 
-    private double playerNode(long bb, int depth, Map<Long, Double> tt) {
+    private double playerNode(long bb, int depth, long[] keys, double[] vals) {
         double best = Double.NEGATIVE_INFINITY;
         boolean anyMove = false;
 
@@ -114,20 +134,19 @@ public class ExpectimaxAI implements AIStrategy {
 
             anyMove = true;
             int gained = Bitboard.lastMoveScore();
-            double eval = gained + expectimax(moved, depth - 1, false, tt);
+            double eval = gained + expectimax(moved, depth - 1, false, keys, vals);
             best = Math.max(best, eval);
         }
 
         return anyMove ? best : Heuristic.evaluate(bb);
     }
 
-    private double chanceNode(long bb, int depth, Map<Long, Double> tt) {
+    private double chanceNode(long bb, int depth, long[] keys, double[] vals) {
         List<Integer> emptyCells = Bitboard.getEmptyCells(bb);
         int n = emptyCells.size();
         if (n == 0) return Heuristic.evaluate(bb);
 
         int sampleCount = Math.min(n, MAX_CHANCE_SAMPLES);
-
         if (n > MAX_CHANCE_SAMPLES) {
             Collections.shuffle(emptyCells);
         }
@@ -137,10 +156,10 @@ public class ExpectimaxAI implements AIStrategy {
             int cellIdx = emptyCells.get(i);
 
             long bb2 = Bitboard.placeTile(bb, cellIdx, 1);
-            totalScore += PROB_2 / n * expectimax(bb2, depth, true, tt);
+            totalScore += PROB_2 / n * expectimax(bb2, depth, true, keys, vals);
 
             long bb4 = Bitboard.placeTile(bb, cellIdx, 2);
-            totalScore += PROB_4 / n * expectimax(bb4, depth, true, tt);
+            totalScore += PROB_4 / n * expectimax(bb4, depth, true, keys, vals);
         }
 
         return totalScore;

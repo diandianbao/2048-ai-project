@@ -54,11 +54,11 @@ public class Heuristic {
             rowScore += LookupTables.ROW_SCORE[Bitboard.getRow(bb, r)];
         }
 
-        // 3. Column heuristic scores via lookup table
+        // 3. Column heuristic scores via transpose + row table
+        long t = Bitboard.transpose(bb);
         double colScore = 0;
-        for (int c = 0; c < Board.SIZE; c++) {
-            int col = extractRowAsCol(bb, c);
-            colScore += LookupTables.ROW_SCORE[col];
+        for (int r = 0; r < Board.SIZE; r++) {
+            colScore += LookupTables.ROW_SCORE[Bitboard.getRow(t, r)];
         }
 
         // 4. Corner bonus for max tile
@@ -77,12 +77,4 @@ public class Heuristic {
              + cornerScore;
     }
 
-    private static int extractRowAsCol(long bb, int col) {
-        int colVal = 0;
-        for (int r = 0; r < Board.SIZE; r++) {
-            int tile = Bitboard.getTile(bb, r * Board.SIZE + col);
-            colVal |= tile << (r * 4);
-        }
-        return colVal;
-    }
 }
