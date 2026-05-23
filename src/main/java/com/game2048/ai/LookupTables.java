@@ -46,8 +46,14 @@ public class LookupTables {
     }
 
     /**
-     * Reward rows where values increase/decrease monotonically.
-     * Higher score for strictly monotonic rows.
+     * Monotonicity: reward rows that are consistently increasing OR decreasing.
+     * Takes the better of the two directions, so [2,4,8,16] and [16,8,4,2]
+     * get the same score. Empty tiles are rewarded as a proxy for flexibility.
+     *
+     * Example [1,2,3,0] (log of [2,4,8,0]):
+     *   inc: (1<=2)+1 + (2<=3)+1 = 2.0
+     *   dec: (1>=2)+0 + (2>=3)+0 = 0.0
+     *   empty: 1 → max(2.0, 0.0) + 0.5 = 2.5
      */
     private static double monotonicityScore(int[] t) {
         double incScore = 0, decScore = 0;
@@ -57,14 +63,18 @@ public class LookupTables {
                 if (t[i] >= t[i + 1]) decScore += 1.0;
             }
         }
-        // Reward both empty and monotonic patterns
         int empty = 0;
         for (int tile : t) if (tile == 0) empty++;
         return Math.max(incScore, decScore) + empty * 0.5;
     }
 
     /**
-     * Penalize large differences between adjacent tiles.
+     * Smoothness: penalize large differences between adjacent tiles.
+     * Uses squared difference, so a gap of 5 levels (32 vs 2) costs 25,
+     * while a gap of 1 level costs 1. Heavy penalty for big jumps.
+     *
+     * Example [1,3,1,0] (log of [2,8,2,0]):
+     *   (1-3)²=4 + (3-1)²=4 + skip = 8 → returns -8.0
      */
     private static double smoothnessScore(int[] t) {
         double penalty = 0;
