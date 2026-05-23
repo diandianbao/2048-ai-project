@@ -42,8 +42,8 @@ public class Heuristic {
             }
         }
 
-        // Phase-based weight adjustment
-        double phaseFactor = maxLog >= 11 ? 0.3 : (maxLog >= 8 ? 0.6 : 1.0); // 2048, 256
+        // Phase-based: late game needs MORE monotonicity to survive
+        double phaseFactor = maxLog >= 11 ? 2.0 : (maxLog >= 8 ? 1.5 : 1.0);
 
         // 1. Free tiles — square weighting from the document
         double emptyScore = W_EMPTY * (empty * empty);
@@ -61,14 +61,13 @@ public class Heuristic {
             colScore += LookupTables.ROW_SCORE[Bitboard.getRow(t, r)];
         }
 
-        // 4. Corner bonus for max tile
+        // 4. Corner discipline — reward corner, penalize non-corner
         double cornerScore = 0;
         if (maxIdx >= 0) {
             int r = maxIdx / Board.SIZE;
             int c = maxIdx % Board.SIZE;
-            if ((r == 0 || r == Board.SIZE - 1) && (c == 0 || c == Board.SIZE - 1)) {
-                cornerScore = W_CORNER * maxLog;
-            }
+            boolean inCorner = (r == 0 || r == Board.SIZE - 1) && (c == 0 || c == Board.SIZE - 1);
+            cornerScore = inCorner ? W_CORNER * maxLog : -W_CORNER * maxLog;
         }
 
         return emptyScore

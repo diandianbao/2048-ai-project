@@ -70,7 +70,8 @@ public class LookupTables {
         double penalty = 0;
         for (int i = 0; i < 3; i++) {
             if (t[i] > 0 && t[i + 1] > 0) {
-                penalty += Math.abs(t[i] - t[i + 1]);
+                int diff = Math.abs(t[i] - t[i + 1]);
+                penalty += diff * diff; // squared: large gaps heavily penalized
             }
         }
         return -penalty;

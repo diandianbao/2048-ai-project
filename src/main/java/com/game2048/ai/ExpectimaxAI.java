@@ -86,7 +86,7 @@ public class ExpectimaxAI implements AIStrategy {
 
     static int getSearchDepth(long bb) {
         int empty = Bitboard.countEmpty(bb);
-        if (empty < 4)  return 6;
+        if (empty < 4)  return 5;
         if (empty <= 8) return 4;
         return 3;
     }
@@ -143,11 +143,10 @@ public class ExpectimaxAI implements AIStrategy {
 
     private double chanceNode(long bb, int depth, long[] keys, double[] vals) {
         List<Integer> emptyCells = Bitboard.getEmptyCells(bb);
-        int n = emptyCells.size();
-        if (n == 0) return Heuristic.evaluate(bb);
+        int sampleCount = Math.min(emptyCells.size(), MAX_CHANCE_SAMPLES);
+        if (sampleCount == 0) return Heuristic.evaluate(bb);
 
-        int sampleCount = Math.min(n, MAX_CHANCE_SAMPLES);
-        if (n > MAX_CHANCE_SAMPLES) {
+        if (emptyCells.size() > MAX_CHANCE_SAMPLES) {
             Collections.shuffle(emptyCells);
         }
 
@@ -156,13 +155,13 @@ public class ExpectimaxAI implements AIStrategy {
             int cellIdx = emptyCells.get(i);
 
             long bb2 = Bitboard.placeTile(bb, cellIdx, 1);
-            totalScore += PROB_2 / n * expectimax(bb2, depth, true, keys, vals);
+            totalScore += PROB_2 * expectimax(bb2, depth, true, keys, vals);
 
             long bb4 = Bitboard.placeTile(bb, cellIdx, 2);
-            totalScore += PROB_4 / n * expectimax(bb4, depth, true, keys, vals);
+            totalScore += PROB_4 * expectimax(bb4, depth, true, keys, vals);
         }
 
-        return totalScore;
+        return totalScore / sampleCount;
     }
 
     private static class Result {

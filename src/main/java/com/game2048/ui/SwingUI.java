@@ -364,9 +364,13 @@ public class SwingUI extends JFrame {
     private void checkGameOver() {
         if (!gameOverShown && state.isGameOver()) {
             gameOverShown = true;
-            closeLogger();
+            int finalScore = state.getScore();
+            if (logger != null) {
+                logger.closeWithScore(finalScore);
+                logger = null;
+            }
             String msg = String.format("游戏结束!\n\n最终分数: %d\n步数: %d\n最大方块: %d",
-                state.getScore(), state.getMoveCount(), state.getBoard().getMaxTile());
+                finalScore, state.getMoveCount(), state.getBoard().getMaxTile());
             JOptionPane.showMessageDialog(this, msg, "游戏结束", JOptionPane.INFORMATION_MESSAGE);
         }
     }

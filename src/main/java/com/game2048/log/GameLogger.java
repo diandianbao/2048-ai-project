@@ -11,6 +11,22 @@ import java.time.format.DateTimeFormatter;
 
 public class GameLogger implements AutoCloseable {
 
+    private static final String COMMIT;
+
+    static {
+        String c = "unknown";
+        try {
+            Process p = new ProcessBuilder("git", "rev-parse", "--short", "HEAD").start();
+            try (BufferedReader r = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line = r.readLine();
+                if (line != null && !line.isBlank()) c = line.trim();
+            }
+            p.waitFor();
+        } catch (Exception ignored) {}
+        COMMIT = c;
+    }
+
     private final File logFile;
     private final PrintWriter writer;
 
@@ -20,7 +36,7 @@ public class GameLogger implements AutoCloseable {
             logDir.mkdirs();
         }
         String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
-        this.logFile = new File(logDir, "game_" + timestamp + ".log");
+        this.logFile = new File(logDir, "game_" + COMMIT + "_" + timestamp + ".log");
         this.writer = new PrintWriter(
             new OutputStreamWriter(new FileOutputStream(logFile), StandardCharsets.UTF_8));
     }
@@ -51,6 +67,16 @@ public class GameLogger implements AutoCloseable {
     @Override
     public void close() {
         writer.close();
+    }
+
+    public void closeWithScore(int finalScore) {
+        writer.close();
+        String name = logFile.getName();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        File renamed = new File(logFile.getParentFile(), base + "_score" + finalScore + ext);
+        logFile.renameTo(renamed);
     }
 
     public File getLogFile() {
