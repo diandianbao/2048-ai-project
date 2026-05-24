@@ -3,7 +3,6 @@ package com.game2048.ai;
 import com.game2048.core.Board;
 import com.game2048.core.Direction;
 
-import java.util.*;
 import java.util.concurrent.*;
 
 /**
@@ -23,6 +22,10 @@ public class ExpectimaxAI implements AIStrategy {
     private static final double PROB_2 = 0.9;
     private static final double PROB_4 = 0.1;
     private static final int MAX_CHANCE_SAMPLES = 8;
+
+    /** Thread-local buffer for empty cell indices — zero allocation. */
+    private static final ThreadLocal<int[]> EMPTY_BUF =
+        ThreadLocal.withInitial(() -> new int[16]);
 
     /** Transposition table size — power of 2. 2^20 = 1,048,576 entries. */
     private static final int TT_SIZE = 1 << 20;
@@ -86,6 +89,7 @@ public class ExpectimaxAI implements AIStrategy {
 
     static int getSearchDepth(long bb) {
         int empty = Bitboard.countEmpty(bb);
+        if (empty <= 1)  return 6;
         if (empty <= 2)  return 5;
         if (empty < 4)  return 5;
         if (empty <= 8) return 4;
@@ -143,17 +147,23 @@ public class ExpectimaxAI implements AIStrategy {
     }
 
     private double chanceNode(long bb, int depth, long[] keys, double[] vals) {
-        List<Integer> emptyCells = Bitboard.getEmptyCells(bb);
-        int sampleCount = Math.min(emptyCells.size(), MAX_CHANCE_SAMPLES);
+        int[] buf = EMPTY_BUF.get();
+        int n = Bitboard.fillEmptyCells(bb, buf);
+        int sampleCount = Math.min(n, MAX_CHANCE_SAMPLES);
         if (sampleCount == 0) return Heuristic.evaluate(bb);
 
-        if (emptyCells.size() > MAX_CHANCE_SAMPLES) {
-            Collections.shuffle(emptyCells);
+        if (n > MAX_CHANCE_SAMPLES) {
+            shuffleSample(buf, n);
         }
+
+        // Per-call copy: shared buf is overwritten by nested chanceNode recursion.
+        // Stack-allocated by JIT (sampleCount ≤ 8, escapes only in caller).
+        int[] idx = new int[sampleCount];
+        for (int i = 0; i < sampleCount; i++) idx[i] = buf[i];
 
         double totalScore = 0;
         for (int i = 0; i < sampleCount; i++) {
-            int cellIdx = emptyCells.get(i);
+            int cellIdx = idx[i];
 
             long bb2 = Bitboard.placeTile(bb, cellIdx, 1);
             totalScore += PROB_2 * expectimax(bb2, depth, true, keys, vals);
@@ -163,6 +173,15 @@ public class ExpectimaxAI implements AIStrategy {
         }
 
         return totalScore / sampleCount;
+    }
+
+    /** Partial Fisher-Yates: shuffle `count` elements so the first
+     *  MAX_CHANCE_SAMPLES are uniformly random. Works on primitive int[]. */
+    private static void shuffleSample(int[] a, int n) {
+        for (int i = 0; i < MAX_CHANCE_SAMPLES; i++) {
+            int j = i + ThreadLocalRandom.current().nextInt(n - i);
+            int tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+        }
     }
 
     private static class Result {

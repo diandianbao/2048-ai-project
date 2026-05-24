@@ -13,7 +13,7 @@ public class Heuristic {
     private static final double W_EMPTY = 20.0;
     private static final double W_ROW   = 12.0;
     private static final double W_COL   = 12.0;
-    private static final double W_CORNER = 20.0;
+    private static final double W_CORNER = 25.0;
 
     private Heuristic() {}
 

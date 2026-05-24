@@ -3,9 +3,6 @@ package com.game2048.ai;
 import com.game2048.core.Board;
 import com.game2048.core.Direction;
 
-import java.util.ArrayList;
-import java.util.List;
-
 /**
  * 64-bit bitboard for 2048. Each tile uses 4 bits storing log2(value).
  * 0 = empty, 1 = 2, 2 = 4, ..., 15 = 32768.
@@ -189,14 +186,15 @@ public class Bitboard {
         return count;
     }
 
-    public static List<Integer> getEmptyCells(long bb) {
-        List<Integer> cells = new ArrayList<>();
+    /** Fill buf with empty cell indices, return count. Zero allocation. */
+    public static int fillEmptyCells(long bb, int[] buf) {
+        int count = 0;
         for (int i = 0; i < Board.SIZE * Board.SIZE; i++) {
             if (((bb >>> (i * 4)) & NYBBLE_MASK) == 0) {
-                cells.add(i);
+                buf[count++] = i;
             }
         }
-        return cells;
+        return count;
     }
 
     public static long placeTile(long bb, int cellIdx, int logVal) {
