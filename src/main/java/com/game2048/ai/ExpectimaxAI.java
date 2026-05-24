@@ -86,6 +86,7 @@ public class ExpectimaxAI implements AIStrategy {
 
     static int getSearchDepth(long bb) {
         int empty = Bitboard.countEmpty(bb);
+        if (empty <= 2)  return 5;
         if (empty < 4)  return 5;
         if (empty <= 8) return 4;
         return 3;

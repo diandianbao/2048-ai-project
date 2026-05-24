@@ -31,7 +31,7 @@ public class Heuristic {
             if (log > maxLog) { maxLog = log; maxIdx = i; }
         }
 
-        double phaseFactor = maxLog >= 11 ? 2.0 : (maxLog >= 8 ? 1.5 : 1.0);
+        double phaseFactor = maxLog >= 11 ? 1.5 : (maxLog >= 8 ? 1.2 : 1.0);
 
         // 1. Free tiles — square weighting
         double emptyScore = W_EMPTY * (empty * empty);

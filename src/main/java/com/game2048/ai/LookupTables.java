@@ -42,7 +42,16 @@ public class LookupTables {
     private static double computeRowScore(int[] t) {
         double mono = monotonicityScore(t);
         double smooth = smoothnessScore(t);
-        return mono * 0.6 + smooth * 0.4;
+        double merge = mergePotential(t);
+        return mono * 0.6 + smooth * 0.4 + merge * 0.3;
+    }
+
+    private static double mergePotential(int[] t) {
+        double bonus = 0;
+        for (int i = 0; i < 3; i++) {
+            if (t[i] > 0 && t[i] == t[i + 1]) bonus += t[i];
+        }
+        return bonus;
     }
 
     /**
