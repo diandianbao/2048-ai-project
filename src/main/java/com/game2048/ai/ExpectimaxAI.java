@@ -34,8 +34,8 @@ public class ExpectimaxAI implements AIStrategy {
     /** Thread-local TT arrays — allocated once per worker thread, reused forever. */
     private static final ThreadLocal<long[]> TT_KEYS =
         ThreadLocal.withInitial(() -> new long[TT_SIZE]);
-    private static final ThreadLocal<double[]> TT_VALS =
-        ThreadLocal.withInitial(() -> new double[TT_SIZE]);
+    private static final ThreadLocal<float[]> TT_VALS =
+        ThreadLocal.withInitial(() -> new float[TT_SIZE]);
 
     private final ExecutorService executor;
 
@@ -66,7 +66,7 @@ public class ExpectimaxAI implements AIStrategy {
                 int gained = Bitboard.lastMoveScore();
                 int depth = getSearchDepth(moved);
                 long[] keys = TT_KEYS.get();
-                double[] vals = TT_VALS.get();
+                float[] vals = TT_VALS.get();
 
                 double eval = gained + expectimax(moved, depth, false, keys, vals);
                 return new Result(dir, eval);
@@ -98,12 +98,12 @@ public class ExpectimaxAI implements AIStrategy {
 
     // ── Transposition table — direct-mapped, strict O(1) ──────
 
-    private static double ttGet(long[] keys, double[] vals, long key) {
+    private static double ttGet(long[] keys, float[] vals, long key) {
         int idx = (int) ((key ^ (key >>> 32)) & TT_MASK);
         return keys[idx] == key ? vals[idx] : Double.NaN;
     }
 
-    private static void ttPut(long[] keys, double[] vals, long key, double value) {
+    private static void ttPut(long[] keys, float[] vals, long key, float value) {
         if (key == 0) key = 1; // reserve 0 as empty sentinel
         int idx = (int) ((key ^ (key >>> 32)) & TT_MASK);
         keys[idx] = key;
@@ -113,7 +113,7 @@ public class ExpectimaxAI implements AIStrategy {
     // ── Expectimax core ───────────────────────────────────────
 
     private double expectimax(long bb, int depth, boolean isPlayer,
-                              long[] keys, double[] vals) {
+                              long[] keys, float[] vals) {
         if (depth == 0 || !Bitboard.canMove(bb)) {
             return Heuristic.evaluate(bb);
         }
@@ -125,11 +125,11 @@ public class ExpectimaxAI implements AIStrategy {
         double result = isPlayer ? playerNode(bb, depth, keys, vals)
                                  : chanceNode(bb, depth, keys, vals);
 
-        ttPut(keys, vals, key, result);
+        ttPut(keys, vals, key, (float) result);
         return result;
     }
 
-    private double playerNode(long bb, int depth, long[] keys, double[] vals) {
+    private double playerNode(long bb, int depth, long[] keys, float[] vals) {
         double best = Double.NEGATIVE_INFINITY;
         boolean anyMove = false;
 
@@ -146,7 +146,7 @@ public class ExpectimaxAI implements AIStrategy {
         return anyMove ? best : Heuristic.evaluate(bb);
     }
 
-    private double chanceNode(long bb, int depth, long[] keys, double[] vals) {
+    private double chanceNode(long bb, int depth, long[] keys, float[] vals) {
         int[] buf = EMPTY_BUF.get();
         int n = Bitboard.fillEmptyCells(bb, buf);
         int sampleCount = Math.min(n, MAX_CHANCE_SAMPLES);

@@ -12,6 +12,9 @@ public class LookupTables {
     /** Row heuristic score (monotonicity + smoothness combined). */
     public static final double[] ROW_SCORE = new double[65536];
 
+    /** Max log tile in a row — O(1) via 4 lookups instead of 16-loop. */
+    public static final int[] MAX_TILE = new int[65536];
+
     static {
         for (int row = 0; row < 65536; row++) {
             int[] tiles = {row & 0xF, (row >> 4) & 0xF, (row >> 8) & 0xF, (row >> 12) & 0xF};
@@ -36,6 +39,10 @@ public class LookupTables {
 
             // Compute row heuristic score
             ROW_SCORE[row] = computeRowScore(tiles);
+
+            int max = 0;
+            for (int t : tiles) if (t > max) max = t;
+            MAX_TILE[row] = max;
         }
     }
 
