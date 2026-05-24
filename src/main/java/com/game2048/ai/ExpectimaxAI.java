@@ -31,11 +31,9 @@ public class ExpectimaxAI implements AIStrategy {
     private static final int TT_SIZE = 1 << 20;
     private static final int TT_MASK = TT_SIZE - 1;
 
-    /** Thread-local TT arrays — allocated once per worker thread, reused forever. */
-    private static final ThreadLocal<long[]> TT_KEYS =
-        ThreadLocal.withInitial(() -> new long[TT_SIZE]);
-    private static final ThreadLocal<float[]> TT_VALS =
-        ThreadLocal.withInitial(() -> new float[TT_SIZE]);
+    /** Global shared TT arrays — cross-thread cache hits, data races acceptable. */
+    private static final long[] TT_KEYS = new long[TT_SIZE];
+    private static final float[] TT_VALS = new float[TT_SIZE];
 
     private final ExecutorService executor;
 
@@ -65,10 +63,8 @@ public class ExpectimaxAI implements AIStrategy {
 
                 int gained = Bitboard.lastMoveScore();
                 int depth = getSearchDepth(moved);
-                long[] keys = TT_KEYS.get();
-                float[] vals = TT_VALS.get();
 
-                double eval = gained + expectimax(moved, depth, false, keys, vals);
+                double eval = gained + expectimax(moved, depth, false, TT_KEYS, TT_VALS);
                 return new Result(dir, eval);
             }, executor);
         }
